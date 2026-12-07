@@ -31,12 +31,23 @@ WITH vehs AS (
         '1'                                                                                         AS vrsta_vozila,
         klc.CHYSAA                                                                                  AS CHYSAA,
         hfp.HFPTXT                                                                                  AS naziv,
-        TRIM(CASE WHEN UPPER(hfp.HFPTXT) LIKE '%AUTO%' OR UPPER(hfp.HFPTXT) LIKE '%EDC%'
-                           OR UPPER(hfp.HFPTXT) LIKE '%CVT%' OR UPPER(hfp.HFPTXT) LIKE '%E-TECH%'
+        TRIM(CASE WHEN UPPER(hfp.HFPTXT) LIKE '%AUTO%' OR UPPER(hfp.HFPTXT) LIKE '%AUT.%'
+                           OR UPPER(hfp.HFPTXT) LIKE '%EDC%' OR UPPER(hfp.HFPTXT) LIKE '%CVT%'
+                           OR UPPER(hfp.HFPTXT) LIKE '%X-TRONIC%' OR UPPER(hfp.HFPTXT) LIKE '%DCT%'
+                           OR UPPER(hfp.HFPTXT) LIKE '%E-TECH%'
                   THEN 'automatski' ELSE 'rucni' END)
             || ', ' ||
         TRIM(CASE WHEN pcd.PCDLACKART = 'M' THEN 'metalik' ELSE 'obicna' END)                      AS dodatak,
-        30                                                                                          AS nazlen,
+        -- IVAS: naziv + ', ' + dodatak stane u 50 znakova (naziv se reže, dodatak ostaje cijeli)
+        50 - LENGTH(
+            TRIM(CASE WHEN UPPER(hfp.HFPTXT) LIKE '%AUTO%' OR UPPER(hfp.HFPTXT) LIKE '%AUT.%'
+                           OR UPPER(hfp.HFPTXT) LIKE '%EDC%' OR UPPER(hfp.HFPTXT) LIKE '%CVT%'
+                           OR UPPER(hfp.HFPTXT) LIKE '%X-TRONIC%' OR UPPER(hfp.HFPTXT) LIKE '%DCT%'
+                           OR UPPER(hfp.HFPTXT) LIKE '%E-TECH%'
+                  THEN 'automatski' ELSE 'rucni' END)
+            || ', ' ||
+            TRIM(CASE WHEN pcd.PCDLACKART = 'M' THEN 'metalik' ELSE 'obicna' END)
+        ) - 2                                                                                       AS nazlen,
         hfs.HFSFGST                                                                                 AS HFSFGST,
         hfs.HFSTRB                                                                                  AS HFSTRB,
         hfs.HFSCO2                                                                                  AS HFSCO2,
