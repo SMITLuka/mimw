@@ -1,5 +1,6 @@
 package com.smit.mimw.exception;
 
+import com.smit.mimw.tenant.MimvSchemaException;
 import com.smit.mimw.tenant.TenantConfigurationException;
 
 import com.smit.mimw.dto.ApiResponse;
@@ -38,6 +39,22 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleDatabaseError(Exception ex) {
         log.error("Database connection error: {}", ex.getMessage(), ex);
 
+        // MIMV tables missing and the SQL user may not create them: the message says what to run.
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            if (t instanceof MimvSchemaException schema) {
+                return ResponseEntity
+                        .status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body(ApiResponse.error(schema.getMessage()));
+            }
+        }
+
+        String loginError = loginErrorOf(ex);
+        if (loginError != null) {
+            return ResponseEntity
+                    .status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(ApiResponse.error(loginError));
+        }
+
         // The database refused the data (wrong type, missing value, duplicate key, too long text):
         // that is not a connection problem, so say what was refused.
         String dataError = dataErrorOf(ex);
@@ -57,6 +74,22 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(ApiResponse.error(message));
+    }
+
+    /**
+     * SQL Server refused the login of the user from Integration Hub (wrong password, login missing
+     * or disabled): a clear message instead of "check the network", otherwise null.
+     */
+    private static String loginErrorOf(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            String m = t.getMessage();
+            if (m != null && m.contains("Login failed for user")) {
+                return "SQL Server je odbio prijavu korisnika iz Integration Huba (" + m.replaceAll("\\s*ClientConnectionId:.*$", "")
+                        + "). Provjerite da su SPRING_DATASOURCE_USERNAME i SPRING_DATASOURCE_PASSWORD u Hubu isti kao login na SQL Serveru"
+                        + " i da login nije onemogućen.";
+            }
+        }
+        return null;
     }
 
     /** Message of the SQL error when the database refused the data itself, otherwise null. */
