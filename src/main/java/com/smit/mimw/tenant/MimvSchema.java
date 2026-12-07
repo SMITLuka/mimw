@@ -202,11 +202,19 @@ public final class MimvSchema {
         try (Statement st = con.createStatement()) {
             for (String sql : statements) {
                 log.info("MIMV schema in {}: {}", database, sql.lines().findFirst().orElse(sql)); //$NON-NLS-1$
-                st.execute(sql);
+                try {
+                    st.execute(sql);
+                } catch (SQLException e) {
+                    if (sql.startsWith("CREATE TABLE")) { //$NON-NLS-1$
+                        // Without the table MIMV cannot work at all: tell the user what to run.
+                        throw new MimvSchemaException(database, user, e);
+                    }
+                    // A missing optional column (e.g. DATUM_SLANJA) is tolerated by the repository,
+                    // so a user with only SELECT/INSERT/UPDATE/DELETE on the tables keeps working.
+                    log.warn("MIMV schema in {}: could not run '{}' as {}: {}", database, sql, user, e.getMessage()); //$NON-NLS-1$
+                }
             }
-        } catch (SQLException e) {
-            throw new MimvSchemaException(database, user, e);
         }
-        log.info("MIMV schema in {}: {} statement(s) executed", database, statements.size()); //$NON-NLS-1$
+        log.info("MIMV schema in {}: {} statement(s) checked", database, statements.size()); //$NON-NLS-1$
     }
 }

@@ -149,7 +149,11 @@ public final class MimvXmlBuilder
         elBigIntIfPositive(sb, "RadniObujamMotora",  item.getRadniObujamMotora()); //$NON-NLS-1$
         elDecimalIfPositive(sb, "SnagaMotora",       item.getSnagaMotora(), 3); //$NON-NLS-1$
         elDecimalIfNotNull(sb,  "ProdajnaCijena",    item.getProdajnaCijena(), 2); //$NON-NLS-1$
-        elDecimalIfPositive(sb, "BrojPrijedjenihKM", item.getBrojPrijedjenihKm(), 3); //$NON-NLS-1$
+        // IVAS sends the mileage only for used / test vehicles; AS400 keeps a delivery mileage
+        // (e.g. 2000 km) on new vehicles, which does not belong in the form.
+        if (!"N".equalsIgnoreCase(item.getStatusVozila() == null ? "" : item.getStatusVozila().trim())) { //$NON-NLS-1$ //$NON-NLS-2$
+            elDecimalIfPositive(sb, "BrojPrijedjenihKM", item.getBrojPrijedjenihKm(), 3); //$NON-NLS-1$
+        }
         elIfNotBlank(sb, "Kamper",    item.getKamper()); //$NON-NLS-1$
         elIntIfPositive(sb, "PlugIn", item.getPlugIn()); //$NON-NLS-1$
         elIfNotBlank(sb, "Vozilo71",  item.getVozilo71()); //$NON-NLS-1$
