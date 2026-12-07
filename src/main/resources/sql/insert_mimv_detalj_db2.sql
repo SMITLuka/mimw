@@ -31,14 +31,12 @@ WITH vehs AS (
         '1'                                                                                         AS vrsta_vozila,
         klc.CHYSAA                                                                                  AS CHYSAA,
         hfp.HFPTXT                                                                                  AS naziv,
-        TRIM(CASE WHEN UPPER(hfp.HFPTXT) LIKE '%AUTOM%' THEN 'automatski' ELSE 'rucni' END)
+        TRIM(CASE WHEN UPPER(hfp.HFPTXT) LIKE '%AUTO%' OR UPPER(hfp.HFPTXT) LIKE '%EDC%'
+                           OR UPPER(hfp.HFPTXT) LIKE '%CVT%' OR UPPER(hfp.HFPTXT) LIKE '%E-TECH%'
+                  THEN 'automatski' ELSE 'rucni' END)
             || ', ' ||
         TRIM(CASE WHEN pcd.PCDLACKART = 'M' THEN 'metalik' ELSE 'obicna' END)                      AS dodatak,
-        50 - LENGTH(
-            TRIM(CASE WHEN UPPER(hfp.HFPTXT) LIKE '%AUTOM%' THEN 'automatski' ELSE 'rucni' END)
-            || ', ' ||
-            TRIM(CASE WHEN pcd.PCDLACKART = 'M' THEN 'metalik' ELSE 'obicna' END)
-        ) - 2                                                                                       AS nazlen,
+        30                                                                                          AS nazlen,
         hfs.HFSFGST                                                                                 AS HFSFGST,
         hfs.HFSTRB                                                                                  AS HFSTRB,
         hfs.HFSCO2                                                                                  AS HFSCO2,
