@@ -76,6 +76,7 @@ WITH vehs AS (
         END                                                                                         AS razina_emisije,
         t1.HFBRPNM1                                                                                AS HFBRPNM1,
         hfk.HFKKFNM1                                                                               AS HFKKFNM1,
+        COALESCE(hfk.HFKZUSSTPR, 0)                                                                 AS HFKZUSSTPR,
         CASE WHEN t1.HFBRPNM1 = '' THEN hfk.HFKKFUIDNR ELSE t1.HFBRPUIDNR END                     AS oib_poreznog,
         t1.HFBBLFA                                                                                  AS HFBBLFA,
         t1.AENBET                                                                                   AS AENBET,
@@ -145,8 +146,8 @@ SELECT
     CASE WHEN HFSFZGART = 'N' THEN NULL ELSE HFSKM END                                     AS BROJ_PRIJEDJENIH_KM,   -- IVAS: novo vozilo nema km (AS400 drzi km isporuke)
     ''                                                                                              AS KAMPER,
     0                                                                                               AS PLUG_IN,
-    ''                                                                                              AS VOZILO_71,
-    ''                                                                                              AS VOZILO_81,
+    CASE WHEN HFKZUSSTPR = 50 THEN '50' ELSE '' END                                                     AS VOZILO_71,   -- vozilo 7+1 sjedala: umanjenje PPMV 50 %, u obrazac 50
+    CASE WHEN HFKZUSSTPR = 75 THEN '25' ELSE '' END                                                     AS VOZILO_81,   -- vozilo 8+1 sjedala: umanjenje PPMV 75 %, u obrazac 25
     CAST(0 AS DECIMAL(7,2))                                                                         AS TESTNO_VOZILO,
     CAST(0 AS DECIMAL(7,2))                                                                         AS DEPRECIJACIJA,
     LEFT(CASE WHEN HFBRPNM1 = '' THEN HFKKFNM1 ELSE HFBRPNM1 END, 80)                              AS POREZNI_OBVEZNIK,
