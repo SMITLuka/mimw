@@ -142,7 +142,7 @@ SELECT
     CASE WHEN '<SIFPOD>' = '0000F7' THEN HFSHUBR ELSE 0 END                                        AS RADNI_OBUJAM_MOTORA,
     HFSKW                                                                                           AS SNAGA_MOTORA,
     prod_cijena                                                                                     AS PRODAJNA_CIJENA,
-    HFSKM                                                                                           AS BROJ_PRIJEDJENIH_KM,
+    CASE WHEN HFSFZGART = 'N' THEN NULL ELSE HFSKM END                                     AS BROJ_PRIJEDJENIH_KM,   -- IVAS: novo vozilo nema km (AS400 drzi km isporuke)
     ''                                                                                              AS KAMPER,
     0                                                                                               AS PLUG_IN,
     ''                                                                                              AS VOZILO_71,
