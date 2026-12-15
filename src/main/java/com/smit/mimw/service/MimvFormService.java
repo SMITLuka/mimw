@@ -8,6 +8,7 @@ import com.smit.mimw.dto.FormBuildResponse;
 import com.smit.mimw.dto.FormDeleteRequest;
 import com.smit.mimw.dto.FormUpdateData;
 import com.smit.mimw.dto.FormUpdateRequest;
+import com.smit.mimw.dto.FormXmlResponse;
 import com.smit.mimw.dto.ZaglavljeUpdateData;
 import com.smit.mimw.dto.IsSuccessResponse;
 import com.smit.mimw.dto.MimvDetaljItem;
@@ -23,18 +24,11 @@ import com.smit.mimw.dto.TaxPayerTypesResponse;
 import com.smit.mimw.exception.ResourceNotFoundException;
 import com.smit.mimw.repository.As400Repository;
 import com.smit.mimw.util.MimvXmlBuilder;
-import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -55,12 +49,6 @@ public class MimvFormService {
 
 
     private final As400Repository as400Repository;
-
-    @Autowired(required = false)
-    private JavaMailSender mailSender;
-
-    @Value("${mimw.mail.from:noreply@smit.hr}") //$NON-NLS-1$
-    private String mailFrom;
 
     public MimvFormService(As400Repository as400Repository)
     {
@@ -216,8 +204,15 @@ public class MimvFormService {
             }
         }
 
-        // Remember whether this version was already sent (only possible with rebuild=true) and when it was created
-        java.time.LocalDateTime sentAt    = as400Repository.fetchMimvSentAt(oib, formDateInt, sifobr, seqNum, versionNum);
+        // A form loaded into customs is final and is never rebuilt
+        java.time.LocalDateTime loadedAt = as400Repository.fetchMimvLoadedAt(oib, formDateInt, sifobr, seqNum, versionNum);
+        if (loadedAt != null)
+        {
+            throw new IllegalArgumentException(loadedMessage(compositeId, loadedAt, "ponovno napraviti")); //$NON-NLS-1$
+        }
+
+        // Remember when this version was created. A downloaded form (POSLANO) that is rebuilt is back in work,
+        // because its downloaded XML no longer matches the data.
         java.time.LocalDateTime createdAt = as400Repository.fetchMimvCreatedAt(oib, formDateInt, sifobr, seqNum, versionNum);
         boolean existed = as400Repository.fetchMimvZaglavlje(oib, formDateInt, sifobr, seqNum, versionNum).isPresent();
 
@@ -243,7 +238,6 @@ public class MimvFormService {
         BigDecimal totalUsed = totals[1];
         log.info("Computed totals: nova={}, rabljena={}", totalNew, totalUsed); //$NON-NLS-1$
         as400Repository.updateMimvZaglavljeTotals(oib, formDateInt, sifobr, seqNum, versionNum, totalNew, totalUsed);
-        as400Repository.restoreMimvSentAt(oib, formDateInt, sifobr, seqNum, versionNum, sentAt);
         if (createdAt != null || !existed)
         {
             // A new form gets now; an older form that never had a creation time keeps none
@@ -378,13 +372,17 @@ public class MimvFormService {
             log.info("updateForm: overwriting opened form {}", compositeId); //$NON-NLS-1$
         }
 
-        // A form that was already sent can no longer be changed; it is corrected with a new version ("Kopiraj")
-        java.time.LocalDateTime sentAt = as400Repository.fetchMimvSentAt(oib, formDate, sifobr, seqNum, versionNum);
-        if (sentAt != null)
+        // A form can be changed until it is marked as loaded into customs (UCITAN); then it is corrected with a
+        // new version ("Kopiraj"). Saving a form whose XML was already downloaded (POSLANO) makes it NOVI / ISPRAVAK
+        // again: the header row is written anew without DATUM_SLANJA, because the downloaded XML is outdated.
+        java.time.LocalDateTime loadedAt = as400Repository.fetchMimvLoadedAt(oib, formDate, sifobr, seqNum, versionNum);
+        if (loadedAt != null)
         {
-            throw new IllegalArgumentException("Obrazac " + compositeId + " je poslan " //$NON-NLS-1$ //$NON-NLS-2$
-                    + sentAt.format(DateTimeFormatter.ofPattern("d.M.yyyy. HH:mm")) //$NON-NLS-1$
-                    + " i ne može se mijenjati. Ispravak napravite novom verzijom (Kopiraj)."); //$NON-NLS-1$
+            throw new IllegalArgumentException(loadedMessage(compositeId, loadedAt, "mijenjati")); //$NON-NLS-1$
+        }
+        if (as400Repository.fetchMimvSentAt(oib, formDate, sifobr, seqNum, versionNum) != null)
+        {
+            log.info("updateForm: {} was downloaded before, it is back in work until its XML is downloaded again", compositeId); //$NON-NLS-1$
         }
         // Saving keeps the creation time; a new version ("Kopiraj") has none yet and gets now
         java.time.LocalDateTime createdAt = as400Repository.fetchMimvCreatedAt(oib, formDate, sifobr, seqNum, versionNum);
@@ -407,7 +405,6 @@ public class MimvFormService {
         BigDecimal totalUsed = totals[1];
         log.info("updateForm totals: nova={}, rabljena={}", totalNew, totalUsed); //$NON-NLS-1$
         as400Repository.updateMimvZaglavljeTotals(oib, formDate, sifobr, seqNum, versionNum, totalNew, totalUsed);
-        as400Repository.restoreMimvSentAt(oib, formDate, sifobr, seqNum, versionNum, sentAt);
         if (createdAt != null || !existed)
         {
             // A new version gets now; an older form that never had a creation time keeps none
@@ -482,16 +479,17 @@ public class MimvFormService {
     // -------------------------------------------------------------------------
 
     /**
-     * Validates the form data, generates an ET405AA XML document, and sends it as an email attachment
-     * to the destinationEmail specified in the zaglavlje.
+     * Validates the form data and generates the ET405AA XML document. The XML is returned to Ares,
+     * which saves it on the user's computer ("Preuzmi XML"); it is no longer sent by e-mail.
+     * The form is marked as sent (DATUM_SLANJA).
      * Throws {@link IllegalArgumentException} listing all missing fields when validation fails.
      *
      * @param mandatorId mandator identifier from request header
      * @param companyId  company identifier from request header
      * @param request    same payload as POST /mimv/form/build/update
-     * @return the destination email address to which the XML was sent
+     * @return file name and content of the XML
      */
-    public String confirmForm(String mandatorId, String companyId, FormUpdateRequest request)
+    public FormXmlResponse confirmForm(String mandatorId, String companyId, FormUpdateRequest request)
     {
         FormUpdateData      data    = request.getData();
         ZaglavljeUpdateData z       = data != null ? data.getZaglavlje() : null;
@@ -517,12 +515,6 @@ public class MimvFormService {
             }
             log.warn("confirmForm validation failed: {}", msg); //$NON-NLS-1$
             throw new IllegalArgumentException(msg.toString());
-        }
-
-        if (mailSender == null)
-        {
-            log.error("Mail sender not configured — set MAIL_HOST, MAIL_USERNAME, MAIL_PASSWORD env vars."); //$NON-NLS-1$
-            throw new IllegalStateException("Mail sender not configured."); //$NON-NLS-1$
         }
 
         String oib = as400Repository.fetchOib();
@@ -555,13 +547,10 @@ public class MimvFormService {
         int    seqNum   = data.getSequentialNumberInPeriod() != null ? data.getSequentialNumberInPeriod() : 1;
         int    verNum   = data.getVersionNumber()            != null ? data.getVersionNumber()            : 1;
         String filename = MimvXmlBuilder.fileName(oib, z.getDateFrom(), seqNum, verNum);
-        String email    = z.getDestinationEmail();
+        log.info("confirmForm: XML {} generated for download", filename); //$NON-NLS-1$
 
-        sendXmlEmail(email, xmlContent, filename, z);
-
-        log.info("confirmForm: XML sent to {}", email); //$NON-NLS-1$
-
-        // Remember that this version was sent: a sent form can no longer be deleted
+        // Remember that the XML of this version was downloaded (status POSLANO). A form that is already loaded
+        // into customs (UCITAN) can be downloaded again and stays UCITAN.
         As400Repository.SavedFormKey opened = as400Repository.findMimvKeyByIdentifier(data.getIdentificator()).orElse(null);
         if (opened != null && opened.seqNum() == seqNum && opened.versionNum() == verNum)
         {
@@ -572,7 +561,7 @@ public class MimvFormService {
             int formDate = Integer.parseInt(z.getDateFrom().format(YYYYMMDD));
             as400Repository.markMimvZaglavljeSent(oib, formDate, toSifobr(data.getTaxPayerCode()), seqNum, verNum);
         }
-        return email;
+        return FormXmlResponse.builder().fileName(filename).xml(xmlContent).build();
     }
 
     // -------------------------------------------------------------------------
@@ -580,12 +569,12 @@ public class MimvFormService {
     // -------------------------------------------------------------------------
 
     /**
-     * Deletes a saved form (header and all vehicles). Only a form that was never sent can be deleted;
-     * a sent form has to be corrected with a new version ("Kopiraj").
+     * Deletes a saved form (header and all vehicles). Any form that is not loaded into customs can be deleted;
+     * a loaded form (UCITAN) has to be corrected with a new version ("Kopiraj").
      *
      * @return the deleted identifier
      * @throws ResourceNotFoundException when no form has this identifier
-     * @throws IllegalArgumentException  when the identifier is empty or the form was already sent
+     * @throws IllegalArgumentException  when the identifier is empty or the form is loaded into customs
      */
     public String deleteForm(String mandatorId, String companyId, FormDeleteRequest request)
     {
@@ -604,11 +593,9 @@ public class MimvFormService {
 
         for (As400Repository.SavedFormKey f : forms)
         {
-            if (f.sentAt() != null)
+            if (f.loadedAt() != null)
             {
-                throw new IllegalArgumentException("Obrazac " + identificator + " je poslan " //$NON-NLS-1$ //$NON-NLS-2$
-                        + f.sentAt().format(DateTimeFormatter.ofPattern("d.M.yyyy. HH:mm")) //$NON-NLS-1$
-                        + " i ne može se obrisati. Ispravak napravite novom verzijom (Kopiraj)."); //$NON-NLS-1$
+                throw new IllegalArgumentException(loadedMessage(identificator, f.loadedAt(), "obrisati")); //$NON-NLS-1$
             }
         }
 
@@ -648,6 +635,13 @@ public class MimvFormService {
         {
             throw new ResourceNotFoundException("Obrazac " + identificator + " ne postoji. Osvježite popis obrazaca."); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        for (As400Repository.SavedFormKey f : forms)
+        {
+            if (f.loadedAt() != null)
+            {
+                throw new IllegalArgumentException(loadedMessage(identificator, f.loadedAt(), "vratiti u izradu")); //$NON-NLS-1$
+            }
+        }
         if (forms.stream().allMatch(f -> f.sentAt() == null))
         {
             throw new IllegalArgumentException("Obrazac " + identificator + " nije poslan, pa ga ne treba vraćati u izradu."); //$NON-NLS-1$ //$NON-NLS-2$
@@ -661,10 +655,66 @@ public class MimvFormService {
         return identificator;
     }
 
+    // -------------------------------------------------------------------------
+    // Form loaded into customs — POST /mimv/form/loaded
+    // -------------------------------------------------------------------------
+
+    /**
+     * Marks a form whose XML was downloaded (POSLANO) as loaded into customs (UCITAN). UCITAN is final:
+     * the form can no longer be changed, deleted or put back in work; it is corrected with a new version.
+     *
+     * @return the identifier
+     * @throws ResourceNotFoundException when no form has this identifier
+     * @throws IllegalArgumentException  when the identifier is empty, the XML was not downloaded or the form is
+     *                                   already loaded
+     */
+    public String markFormLoaded(String mandatorId, String companyId, FormDeleteRequest request)
+    {
+        String identificator = request != null && request.getIdentificator() != null ? request.getIdentificator().trim() : ""; //$NON-NLS-1$
+        log.info("markFormLoaded: mandatorId={}, companyId={}, identificator={}", mandatorId, companyId, identificator); //$NON-NLS-1$
+        if (identificator.isEmpty())
+        {
+            throw new IllegalArgumentException("Identifikator obrasca nije poslan."); //$NON-NLS-1$
+        }
+
+        List<As400Repository.SavedFormKey> forms = as400Repository.findMimvZaglavljeByIdentifier(identificator);
+        if (forms.isEmpty())
+        {
+            throw new ResourceNotFoundException("Obrazac " + identificator + " ne postoji. Osvježite popis obrazaca."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        for (As400Repository.SavedFormKey f : forms)
+        {
+            if (f.loadedAt() != null)
+            {
+                throw new IllegalArgumentException("Obrazac " + identificator + " je već označen kao učitan " //$NON-NLS-1$ //$NON-NLS-2$
+                        + f.loadedAt().format(DateTimeFormatter.ofPattern("d.M.yyyy. HH:mm")) + "."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (f.sentAt() == null)
+            {
+                throw new IllegalArgumentException("Obrazac " + identificator + " još nije preuzet. Prvo preuzmite XML" //$NON-NLS-1$ //$NON-NLS-2$
+                        + " (\"Preuzmi XML\"), učitajte ga u Carinu, pa ga označite kao učitan."); //$NON-NLS-1$
+            }
+        }
+
+        for (As400Repository.SavedFormKey f : forms)
+        {
+            as400Repository.markMimvZaglavljeLoaded(f.oib(), f.formDate(), f.sifobr(), f.seqNum(), f.versionNum());
+        }
+        log.info("markFormLoaded: {} is loaded into customs (final)", identificator); //$NON-NLS-1$
+        return identificator;
+    }
+
+    /** Message for an action that is refused because the form is loaded into customs (UCITAN). */
+    private static String loadedMessage(String identificator, java.time.LocalDateTime loadedAt, String action)
+    {
+        return "Obrazac " + identificator + " je učitan u Carinu " //$NON-NLS-1$ //$NON-NLS-2$
+                + loadedAt.format(DateTimeFormatter.ofPattern("d.M.yyyy. HH:mm")) //$NON-NLS-1$
+                + " i ne može se " + action + ". Ispravak napravite novom verzijom (Kopiraj)."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     private List<String> collectZaglavljeErrors(ZaglavljeUpdateData z, FormUpdateData data)
     {
         List<String> errors = new ArrayList<>();
-        if (isBlank(z != null ? z.getDestinationEmail()    : null)) errors.add("email adresa"); //$NON-NLS-1$
         if (isBlank(z != null ? z.getTaxOfficeCode()       : null)) errors.add("šifra carinskog ureda"); //$NON-NLS-1$
         if (isBlank(z != null ? z.getTaxOfficeDescription(): null)) errors.add("opis carinskog ureda"); //$NON-NLS-1$
         if (isBlank(z != null ? z.getCompanyDescription()  : null)) errors.add("naziv obveznika"); //$NON-NLS-1$
@@ -695,29 +745,6 @@ public class MimvFormService {
             if (isBlank(item.getMarkaVozila()))                                  missing.add("marka vozila"); //$NON-NLS-1$
         }
         return new ArrayList<>(missing);
-    }
-
-    private void sendXmlEmail(String toEmail, String xmlContent, String filename, ZaglavljeUpdateData z)
-    {
-        try
-        {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8"); //$NON-NLS-1$
-            helper.setFrom(mailFrom);
-            helper.setTo(toEmail);
-            String dateRange = (z.getDateFrom() != null ? z.getDateFrom().toString() : "") //$NON-NLS-1$
-                    + " / " //$NON-NLS-1$
-                    + (z.getDateTo() != null ? z.getDateTo().toString() : ""); //$NON-NLS-1$
-            helper.setSubject("MI-MV Obrazac - " + dateRange); //$NON-NLS-1$
-            helper.setText("U prilogu se nalazi MI-MV obrazac u XML formatu."); //$NON-NLS-1$
-            helper.addAttachment(filename, new ByteArrayResource(xmlContent.getBytes(StandardCharsets.UTF_8)));
-            mailSender.send(message);
-        }
-        catch (Exception e)
-        {
-            log.error("Failed to send XML email to {}: {}", toEmail, e.getMessage(), e); //$NON-NLS-1$
-            throw new RuntimeException("Slanje emaila nije uspjelo: " + e.getMessage(), e); //$NON-NLS-1$
-        }
     }
 
     // -------------------------------------------------------------------------

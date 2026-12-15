@@ -5,6 +5,7 @@ import com.smit.mimw.dto.BrandsResponse;
 import com.smit.mimw.dto.FormBuildRequest;
 import com.smit.mimw.dto.FormBuildResponse;
 import com.smit.mimw.dto.FormUpdateRequest;
+import com.smit.mimw.dto.FormXmlResponse;
 import com.smit.mimw.dto.FormDeleteRequest;
 import com.smit.mimw.dto.IsSuccessResponse;
 import com.smit.mimw.dto.PreviewExistingResponse;
@@ -138,20 +139,21 @@ public class MimvFormController {
     }
 
     /**
-     * POST /mimv/form/confirm
-     * Validates form data, builds an ET405AA XML document, and emails it to the destinationEmail
-     * specified in zaglavlje. Uses the same request body as POST /mimv/form/build/update.
+     * POST /mimv/form/confirm ("Preuzmi XML" in Ares)
+     * Validates form data, builds the ET405AA XML document and returns it ({@code data.fileName},
+     * {@code data.xml}); Ares saves it on the user's computer. The form is marked as sent.
+     * Uses the same request body as POST /mimv/form/build/update.
      * Returns HTTP 400 with a Croatian description of all missing fields on validation failure.
      */
     @PostMapping("/form/confirm") //$NON-NLS-1$
-    public ResponseEntity<ApiResponse<Void>> confirmForm(
+    public ResponseEntity<ApiResponse<FormXmlResponse>> confirmForm(
             @RequestHeader("mandatorId") String mandatorId, //$NON-NLS-1$
             @RequestHeader("companyId") String companyId, //$NON-NLS-1$
             @RequestBody FormUpdateRequest request)
     {
-        String email = mimvFormService.confirmForm(mandatorId, companyId, request);
-        String msg   = "Obrazac Uspješno poslan na " + email + "!"; //$NON-NLS-1$ //$NON-NLS-2$
-        return ResponseEntity.status(HttpStatus.OK).body(ApiResponse.ok(null, msg));
+        FormXmlResponse xml = mimvFormService.confirmForm(mandatorId, companyId, request);
+        return ResponseEntity.status(HttpStatus.OK)
+                .body(ApiResponse.ok(xml, "XML obrasca " + xml.getFileName() + " je pripremljen.")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -182,6 +184,21 @@ public class MimvFormController {
     {
         String identificator = mimvFormService.unsendForm(mandatorId, companyId, request);
         return ResponseEntity.ok(ApiResponse.ok(null, "Obrazac " + identificator + " je vraćen u izradu.")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * POST /mimv/form/loaded
+     * Marks a downloaded form (POSLANO) as loaded into customs (UCITAN, final). Body: {"identificator": "..."}.
+     * Returns 404 when the form does not exist and 400 when its XML was not downloaded or it is already loaded.
+     */
+    @PostMapping("/form/loaded") //$NON-NLS-1$
+    public ResponseEntity<ApiResponse<Void>> markFormLoaded(
+            @RequestHeader("mandatorId") String mandatorId, //$NON-NLS-1$
+            @RequestHeader("companyId") String companyId, //$NON-NLS-1$
+            @RequestBody FormDeleteRequest request)
+    {
+        String identificator = mimvFormService.markFormLoaded(mandatorId, companyId, request);
+        return ResponseEntity.ok(ApiResponse.ok(null, "Obrazac " + identificator + " je označen kao učitan u Carinu.")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
