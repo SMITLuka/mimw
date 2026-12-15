@@ -102,7 +102,8 @@ public final class MimvSchema {
             Column.of("UKUP_IZNOS_RABLJENA", "decimal(14,2)"), //$NON-NLS-1$ //$NON-NLS-2$
             Column.of("UKUP_IZNOS_NOVA_I_RAB", "decimal(14,2)"), //$NON-NLS-1$ //$NON-NLS-2$
             Column.of("DATUM_SLANJA", "datetime"), //$NON-NLS-1$ //$NON-NLS-2$
-            Column.of("DATUM_KREIRANJA", "datetime"))), //$NON-NLS-1$ //$NON-NLS-2$
+            Column.of("DATUM_KREIRANJA", "datetime"), //$NON-NLS-1$ //$NON-NLS-2$
+            Column.of("DATUM_UCITANJA", "datetime"))), //$NON-NLS-1$ //$NON-NLS-2$
             "PK_ZAGLAVLJE", FORM_KEY, null, null, null); //$NON-NLS-1$
 
     static final Table DETALJ = new Table("MIMV_DETALJ", concat(formKeyColumns(), List.of( //$NON-NLS-1$

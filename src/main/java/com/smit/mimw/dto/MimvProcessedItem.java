@@ -64,20 +64,37 @@ public class MimvProcessedItem {
     /** DATUM_SLANJA — when the form was sent, ISO yyyy-MM-ddTHH:mm:ss; absent when it was not sent */
     private String sentAt; //$NON-NLS-1$
 
+    /** DATUM_UCITANJA — when the user marked the form as loaded into customs; absent when it was not */
+    private String loadedAt; //$NON-NLS-1$
+
     /**
      * Status of the form:
-     * {@value #STATUS_NOVI} (action N, not sent yet), {@value #STATUS_ISPRAVAK} (action A — a new version made
-     * with "Kopiraj" — not sent yet), {@value #STATUS_POSLANO} (XML sent by e-mail, whatever the action).
-     * NOVI and ISPRAVAK can be changed and deleted; POSLANO can only be corrected with a new version.
+     * {@value #STATUS_NOVI} (action N, XML not downloaded yet), {@value #STATUS_ISPRAVAK} (action A — a new version
+     * made with "Kopiraj" — XML not downloaded yet), {@value #STATUS_POSLANO} (XML downloaded, "Preuzmi XML"),
+     * {@value #STATUS_UCITAN} (marked by the user as loaded into customs, final).
+     * NOVI, ISPRAVAK and POSLANO can be changed and deleted (saving a POSLANO form makes it NOVI / ISPRAVAK
+     * again, because the downloaded XML is outdated); UCITAN can only be corrected with a new version.
      */
     private String status; //$NON-NLS-1$
 
     public static final String STATUS_NOVI     = "NOVI"; //$NON-NLS-1$
     public static final String STATUS_ISPRAVAK = "ISPRAVAK"; //$NON-NLS-1$
     public static final String STATUS_POSLANO  = "POSLANO"; //$NON-NLS-1$
+    public static final String STATUS_UCITAN   = "UCITAN"; //$NON-NLS-1$
 
     /** Status from the sent time and the action code (AKCIJA_PP). */
     public static String statusOf(String sentAt, String action) {
+        return statusOf(sentAt, null, action);
+    }
+
+    /**
+     * UCITAN when the form was marked as loaded into customs (final), POSLANO when its XML was downloaded,
+     * otherwise NOVI (action N) or ISPRAVAK (action A).
+     */
+    public static String statusOf(String sentAt, String loadedAt, String action) {
+        if (loadedAt != null) {
+            return STATUS_UCITAN;
+        }
         if (sentAt != null) {
             return STATUS_POSLANO;
         }
